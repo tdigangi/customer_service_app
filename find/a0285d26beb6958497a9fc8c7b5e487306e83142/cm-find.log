@@ -1,0 +1,36 @@
+2026-12-18T20:54:01Z [INFO]  project config (/workspace/repo/.codemender/config.yaml) changed: scan.max_file_size_kb
+2026-12-18T20:54:01Z [WARN]  project config lowered scan.max_file_size_kb from 2048 to 500
+[WARN] Sandbox DISABLED and command approval OFF: agent commands, build commands and cm verify exploit scripts run on this machine without asking. Code in the scanned repository could steer them. Re-enable the sandbox or command approval (drop --yes, or set tools.confirm_commands: true) unless you trust the repository.
+
+============================================================
+[INFO] Impact-Aware PR Delta Scan (--diff=merge-base(origin/main))
+============================================================
+   Modified files in PR: 1
+2026-12-18T20:54:01Z [WARN]  --diff ignored project override(s) [scan.max_file_size_kb] for 1-hop impact resolution
+     * utils/diagnostics.js
+   Modified symbols: testHostConnectivity
+[WARN] --diff ignored repository config override(s) (scan.max_file_size_kb) during 1-hop impact resolution; using default scan settings
+   Running 1 diff audit jobs with 1 concurrent workers...
+
+2026-12-18T20:54:02Z [WARN]  Found 1 Python file(s) that Python may run instead of the readable source: "/workspace/repo/ftp/encrypt.pyc". Re-enable the sandbox to block them.
+2026-12-18T20:54:08Z [INFO]  [Step 1] grep_search -> pattern="testHostConnectivity|utils/diagnostics" path=/workspace/repo
+2026-12-18T20:54:09Z [INFO]     Tool completed: grep_search (took 793ms)
+2026-12-18T20:54:11Z [INFO]     Result submitted (submit 1.744s)
+2026-12-18T20:54:23Z [INFO]  Completed 1 tool steps in 21s | Tokens: 19k in / 531 out / 21k total
+[1/1] [ALERT] utils/diagnostics.js [changed] (20.9s) | 21.2k tok - 1 vulnerabilities
+------------------------------------------------------------
+[INFO] PR Delta Scan Complete: 1 jobs (1 succeeded, 0 failed) in 22s
+   Session: ChBmZjgzMzNiYTk2OTkxNmQzEAgaAjhlKgRtYWlu
+   Total tokens consumed: 21.2k (in: 19.5k | out: 531 | thought: 1.1k | tool: 0)
+Project: tdigangi/customer_service_app
++----------+--------+------+---+--------+----------+----------+--------------------+----------------------------------------+
+|    ID    |Severity|Status|Fix|  Run   |First Seen|Last Seen |        File        |                 Title                  |
++----------+--------+------+---+--------+----------+----------+--------------------+----------------------------------------+
+| 0ea38fd1 |CRITICAL|OPEN  |-- |226a613f|2026-12-18|2026-12-18|utils/diagnostics.js|OS Command Injection in testHostConne...|
++----------+--------+------+---+--------+----------+----------+--------------------+----------------------------------------+
+
+1 finding(s): 1 CRITICAL | [OK] 0 fixed, 1 open
+[INFO] Report generated at 2026-12-18 20:54:23 UTC
+
+[ALERT] CI Gate Failure: 1 blocking finding(s) match --fail-on=CRITICAL,HIGH
+Error: CI gate failure: 1 finding(s) match --fail-on=CRITICAL,HIGH
