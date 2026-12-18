@@ -1,0 +1,225 @@
+===== [shard-01] =====
+         models/user.ts            Weak Password Hashing Using Unsalted MD5 in UserModel                           100%
+4f3cc98c  LOW       IMPROPER NEUTRALIZATION OF INPUT DURING WEB PAGE GENERATION ('CROSS-SITE SCRIPTING')  models/user.ts            Insufficient Legacy Sanitization in Username Setter Enabling XSS                95%
+
+Summary: 3 HIGH, 3 LOW
+
+Run 'cm report' for detailed analysis, 'cm verify <finding-id>' to validate, or 'cm fix <finding-id>' to generate a patch.
+2026-12-18T21:03:17Z [INFO]  Session log: /root/.codemender/logs/20261218T210120Z_ChBhZjAzMjE5NDUxMDBhNDYyEAgaAjhkKgRtYWlu.log
+2026-12-18T21:03:17Z [INFO]  project config (/workspace/repo/.codemender/config.yaml) changed: scan.max_file_size_kb
+2026-12-18T21:03:17Z [WARN]  project config lowered scan.max_file_size_kb from 2048 to 500
+[WARN] Sandbox DISABLED and command approval OFF: agent commands, build commands and cm verify exploit scripts run on this machine without asking. Code in the scanned repository could steer them. Re-enable the sandbox or command approval (drop --yes, or set tools.confirm_commands: true) unless you trust the repository.
+[INFO] Discovering files in /workspace/repo/rsn...
+
+============================================================
+[INFO] Deep Scan: Concurrent File-by-File Vulnerability Audit...
+============================================================
+[INFO] Deep Scan Sifter: 4 total files discovered
+   Tier 1 Sifter: 4 candidate files in 4 batches, scanning up to 4 batches at a time (a line prints as each batch finishes)
+2026-12-18T21:03:17Z [WARN]  Found 1 Python file(s) that Python may run instead of the readable source: "/workspace/repo/ftp/encrypt.pyc". Re-enable the sandbox to block them.
+[1/4 batches done | 3 running] [OK] rsn/rsn-update.ts (10s) | 7.2k tok - 0 vulnerabilities
+[2/4 batches done | 2 running] [OK] rsn/rsn.ts (12s) | 7.3k tok - 0 vulnerabilities
+2026-12-18T21:03:30Z [INFO]  [Step 1] grep_search -> pattern="rsnUtil" path=/workspace/repo
+2026-12-18T21:03:30Z [INFO]     Tool completed: grep_search (took 78ms)
+2026-12-18T21:03:32Z [INFO]     Result submitted (submit 1.992s)
+[3/4 batches done | 1 running] [OK] rsn/rsnOutput.ts (15.7s) | 7.5k tok - 0 vulnerabilities
+2026-12-18T21:03:37Z [INFO]  [Step 2] read_file -> .../repo/rsn/rsn.ts
+2026-12-18T21:03:37Z [INFO]     Tool completed: read_file (took 0s)
+2026-12-18T21:03:37Z [INFO]  [Step 3] read_file -> .../repo/rsn/rsn-update.ts
+2026-12-18T21:03:37Z [INFO]     Tool completed: read_file (took 0s)
+2026-12-18T21:03:39Z [INFO]     Result submitted (submit 1.724s)
+2026-12-18T21:03:42Z [INFO]  Completed 3 tool steps in 25s | Tokens: 24k in / 201 out / 25k total
+[4/4 batches done | 0 running] [OK] rsn/rsnUtil.ts (24.7s) | 25.3k tok - 0 vulnerabilities
+------------------------------------------------------------
+[INFO] Deep Scan Sifter Complete: 4 files in 4 batches (0 pruned at Tier 0, 4 succeeded, 0 failed) in 25s
+   Batch time: 1m2s across all batches, about 2.5x parallel
+   Session: ChA4MTI5MTAyMThmMmFhMzJkEAgaAjljKgRtYWlu
+   Total tokens consumed: 47.3k (in: 43.0k, cached: 25.3k, out: 385, thinking: 4.0k)
+
+[OK] No vulnerabilities found!
+2026-12-18T21:03:42Z [INFO]  Session log: /root/.codemender/logs/20261218T210317Z_ChA4MTI5MTAyMThmMmFhMzJkEAgaAjljKgRtYWlu.log
+2026-12-18T21:03:42Z [INFO]  project config (/workspace/repo/.codemender/config.yaml) changed: scan.max_file_size_kb
+2026-12-18T21:03:42Z [WARN]  project config lowered scan.max_file_size_kb from 2048 to 500
+[WARN] Sandbox DISABLED and command approval OFF: agent commands, build commands and cm verify exploit scripts run on this machine without asking. Code in the scanned repository could steer them. Re-enable the sandbox or command approval (drop --yes, or set tools.confirm_commands: true) unless you trust the repository.
+[INFO] Discovering files in /workspace/repo/server.ts...
+[INFO] Scoping scan to 1 provided file(s), with their 1-hop callers and callees as context:
+     * server.ts
+[WARN] Impact expansion truncated (40 candidate files identified, capped at 10).
+   Related files (context only, not audited): 10 file(s)
+     * app.ts (Tier 1: same package caller of 'start')
+     * data/static/codefixes/exposedMetricsChallenge_1.ts (Tier 3: calls modified symbol 'start')
+     * data/static/codefixes/exposedMetricsChallenge_2.ts (Tier 3: calls modified symbol 'start')
+     * data/static/codefixes/exposedMetricsChallenge_3_correct.ts (Tier 3: calls modified symbol 'start')
+     * frontend/src/app/app.routing.ts (Tier 3: calls modified symbol 'start')
+     * frontend/src/app/coding-challenge-page/components/coding-challenge-find-it/format-selected-lines.ts (Tier 3: calls modified symbol 'start')
+     * frontend/src/app/score-board/components/filter-settings/pipes/difficulty-selection-summary.pipe.ts (Tier 3: calls modified symbol 'start')
+     * frontend/src/app/search-result/search-result.component.ts (Tier 3: calls modified symbol 'start')
+     * frontend/src/hacking-instructor/challenges/adminSection.ts (Tier 3: calls modified symbol 'start')
+     * frontend/src/hacking-instructor/challenges/domXss.ts (Tier 3: calls modified symbol 'start')
+   To audit the whole directory, run: cm find .
+   Scoped target files: 1 (related files given as context: 10)
+
+============================================================
+[INFO] Deep Scan: Concurrent File-by-File Vulnerability Audit...
+============================================================
+[INFO] Deep Scan Sifter: 1 total files discovered
+   Tier 1 Sifter: 1 candidate files in 1 batches, scanning up to 1 batches at a time (a line prints as each batch finishes)
+2026-12-18T21:03:42Z [WARN]  Found 1 Python file(s) that Python may run instead of the readable source: "/workspace/repo/ftp/encrypt.pyc". Re-enable the sandbox to block them.
+2026-12-18T21:04:20Z [INFO]  [Step 1] read_file -> .../repo/lib/insecurity.ts
+2026-12-18T21:04:20Z [INFO]     Tool completed: read_file (took 1ms)
+2026-12-18T21:04:21Z [INFO]     Result submitted (submit 1.192s)
+2026-12-18T21:04:32Z [INFO]  [Step 2] read_file -> .../repo/lib/insecurity.ts
+2026-12-18T21:04:32Z [INFO]     Tool completed: read_file (took 0s)
+2026-12-18T21:04:33Z [INFO]     Result submitted (submit 1.428s)
+2026-12-18T21:04:43Z [INFO]  [Step 3] read_file -> .../repo/models/user.ts
+2026-12-18T21:04:43Z [INFO]     Tool completed: read_file (took 0s)
+2026-12-18T21:04:45Z [INFO]     Result submitted (submit 1.598s)
+2026-12-18T21:04:55Z [INFO]  [Step 4] grep_search -> pattern="registerAdminChallenge" path=.../repo/routes/verify.ts
+2026-12-18T21:04:55Z [INFO]     Tool completed: grep_search (took 0s)
+2026-12-18T21:04:57Z [INFO]     Result submitted (submit 1.597s)
+2026-12-18T21:05:13Z [INFO]  [Step 5] read_file -> .../repo/routes/keyServer.ts
+2026-12-18T21:05:13Z [INFO]     Tool completed: read_file (took 0s)
+2026-12-18T21:05:13Z [INFO]  [Step 6] read_file -> .../repo/routes/logfileServer.ts
+2026-12-18T21:05:13Z [INFO]     Tool completed: read_file (took 0s)
+2026-12-18T21:05:13Z [INFO]  [Step 7] list_dir -> .../workspace/repo/encryptionkeys
+2026-12-18T21:05:13Z [INFO]     Tool completed: list_dir (took 0s)
+2026-12-18T21:05:13Z [INFO]  [Step 8] list_dir -> .../workspace/repo/ftp
+2026-12-18T21:05:13Z [INFO]     Tool completed: list_dir (took 0s)
+2026-12-18T21:05:15Z [INFO]     Result submitted (submit 1.405s)
+2026-12-18T21:05:23Z [INFO]  [Step 9] grep_search -> pattern="signedCookies" path=.../workspace/repo/routes
+2026-12-18T21:05:23Z [INFO]     Tool completed: grep_search (took 2ms)
+2026-12-18T21:05:25Z [INFO]     Result submitted (submit 1.585s)
+2026-12-18T21:06:56Z [INFO]  Completed 9 tool steps in 3m13s | Tokens: 253k in / 5k out / 268k total
+[1/1 batches done | 0 running] [ALERT] server.ts (3m12.9s) | 268.6k tok - 10 vulnerabilities
+------------------------------------------------------------
+[INFO] Deep Scan Sifter Complete: 1 files in 1 batches (0 pruned at Tier 0, 1 succeeded, 0 failed) in 3m14s
+   Batch time: 3m13s across all batches, about 1.0x parallel
+   Session: ChBmN2IwNThmYzJjZTA5NjMzEAgaAmRhKgRtYWlu
+   Total tokens consumed: 268.6k (in: 253.8k, cached: 171.2k, out: 5.2k, thinking: 9.5k)
+
+[INFO] Found 10 vulnerabilities:
+
+ID        SEVERITY  TYPE                   FILE       TITLE                                                                                    CONFIDENCE
+--------  --------  ----                   ----       -----                                                                                    ----------
+405e56d7  HIGH      MISSING AUTHORIZATION  server.ts  Unauthenticated Product Modification via Missing Authorization on PUT /api/Products/:id  100%
+08e77199  HIGH      MISSING AUTHORIZATION  server.ts  Unauthenticated Hint Modification via Missing Authorization on PUT /api/Hints/:id        100%
+7a6cdf16  HIGH      CWE-915                server.ts  Privilege Escalation via Mass Assignment on POST /api/Users                              100%
+6c1e5ca2  LOW       CWE-307                server.ts  Rate-Limiting Bypass on /rest/user/reset-password via Spoofable X-Forwarded-For Header   95%
+6ce7ddeb  MEDIUM    CWE-548                server.ts  Unauthenticated Directory Listing and Sensitive File Exposure on /ftp                    100%
+b63a740e  MEDIUM    CWE-548                server.ts  Unauthenticated Directory Listing and Cryptographic Key Exposure on /encryptionkeys      100%
+4e4e1c51  MEDIUM    CWE-532                server.ts  Unauthenticated Access Log Exposure on /support/logs                                     100%
+ea8af9bb  MEDIUM    CWE-200                server.ts  Unauthenticated Prometheus Metrics Exposure on /metrics                                  100%
+cf3fadfe  MEDIUM    CWE-209                server.ts  Stack Trace and Internal Information Disclosure via errorhandler Middleware              100%
+1aa29015  LOW       CWE-942                server.ts  Overly Permissive CORS Policy Allowing Any Origin                                        100%
+
+Summary: 3 HIGH, 5 MEDIUM, 2 LOW
+
+Run 'cm report' for detailed analysis, 'cm verify <finding-id>' to validate, or 'cm fix <finding-id>' to generate a patch.
+2026-12-18T21:06:56Z [INFO]  Session log: /root/.codemender/logs/20261218T210342Z_ChBmN2IwNThmYzJjZTA5NjMzEAgaAmRhKgRtYWlu.log
+2026-12-18T21:06:56Z [INFO]  project config (/workspace/repo/.codemender/config.yaml) changed: scan.max_file_size_kb
+2026-12-18T21:06:56Z [WARN]  project config lowered scan.max_file_size_kb from 2048 to 500
+[WARN] Sandbox DISABLED and command approval OFF: agent commands, build commands and cm verify exploit scripts run on this machine without asking. Code in the scanned repository could steer them. Re-enable the sandbox or command approval (drop --yes, or set tools.confirm_commands: true) unless you trust the repository.
+[INFO] Discovering files in /workspace/repo/vagrant...
+
+============================================================
+[INFO] Deep Scan: Concurrent File-by-File Vulnerability Audit...
+============================================================
+[INFO] Deep Scan Sifter: 1 total files discovered
+   Tier 1 Sifter: 1 candidate files in 1 batches, scanning up to 1 batches at a time (a line prints as each batch finishes)
+2026-12-18T21:06:56Z [WARN]  Found 1 Python file(s) that Python may run instead of the readable source: "/workspace/repo/ftp/encrypt.pyc". Re-enable the sandbox to block them.
+[1/1 batches done | 0 running] [OK] vagrant/bootstrap.sh (16.6s) | 7.6k tok - 0 vulnerabilities
+------------------------------------------------------------
+[INFO] Deep Scan Sifter Complete: 1 files in 1 batches (0 pruned at Tier 0, 1 succeeded, 0 failed) in 17s
+   Batch time: 17s across all batches, about 1.0x parallel
+   Session: ChA3MmE2YzUxYzc3NGRlNjY2EAgaAmFlKgRtYWlu
+   Total tokens consumed: 7.6k (in: 6.0k, cached: 0, out: 60, thinking: 1.6k)
+
+[OK] No vulnerabilities found!
+2026-12-18T21:07:14Z [INFO]  Session log: /root/.codemender/logs/20261218T210656Z_ChA3MmE2YzUxYzc3NGRlNjY2EAgaAmFlKgRtYWlu.log
+
+
+===== [shard-02] =====
+       100%
+f6bb56ba  HIGH      CWE-200                                                                                             routes/memory.ts                  Unauthenticated Sensitive User Data Exposure via Unfiltered Sequelize Include in getMemories               100%
+9ef99a69  HIGH      MISSING AUTHORIZATION                                                                               routes/premiumReward.ts           Missing Authentication and Authorization in servePremiumContent() (Paywall Bypass)                         100%
+14b523d9  HIGH      CWE-639                                                                                             routes/passkey.ts                 Cross-User Passkey Credential Overwrite Allowing Account Takeover in registerVerify                        100%
+e92e6486  CRITICAL  IMPROPER AUTHENTICATION                                                                             routes/passkey.ts                 Unauthenticated Passkey Authentication Bypass Due to Ignored Signature Verification Result in loginVerify  100%
+28797f41  MEDIUM    CROSS-SITE REQUEST FORGERY (CSRF)                                                                   routes/profileImageFileUpload.ts  Cross-Site Request Forgery (CSRF) in profileImageFileUpload                                                95%
+55325628  MEDIUM    URL REDIRECTION TO UNTRUSTED SITE ('OPEN REDIRECT')                                                 routes/redirect.ts                Open Redirect via Substring Allowlist Check in performRedirect                                             100%
+d3c8dc05  MEDIUM    SERVER-SIDE REQUEST FORGERY (SSRF)                                                                  routes/profileImageUrlUpload.ts   Server-Side Request Forgery (SSRF) in profileImageUrlUpload                                                100%
+f1e4b29b  MEDIUM    UNRESTRICTED UPLOAD OF FILE WITH DANGEROUS TYPE / STORED XSS                                        routes/profileImageUrlUpload.ts   Stored XSS via Unrestricted SVG Image Upload in profileImageUrlUpload                                      100%
+f313cfde  MEDIUM    IMPROPER INPUT VALIDATION / STORED CSP INJECTION                                                    routes/profileImageUrlUpload.ts   Unvalidated URL Persisted to profileImage Enabling CSP Injection in profileImageUrlUpload                  95%
+6eaefca1  MEDIUM    CROSS-SITE REQUEST FORGERY (CSRF)                                                                   routes/profileImageUrlUpload.ts   Cross-Site Request Forgery (CSRF) in profileImageUrlUpload                                                 100%
+b0b13cd3  HIGH      AUTHORIZATION BYPASS THROUGH USER-CONTROLLED KEY (IDOR)                                             routes/recycles.ts                Unauthenticated IDOR in getRecycleItem allows reading any user's recycle records                           100%
+0a8f69ba  MEDIUM    CWE-639                                                                                             routes/order.ts                   Insecure Direct Object Reference (IDOR) in Basket Checkout (placeOrder)                                    100%
+1b18ad9f  MEDIUM    CWE-840                                                                                             routes/order.ts                   Expired Campaign Coupon Replay via Client-Supplied Timestamp in calculateApplicableDiscount                100%
+c7d53eda  MEDIUM    CONCURRENT EXECUTION USING SHARED RESOURCE WITH IMPROPER SYNCHRONIZATION ('RACE CONDITION')         routes/order.ts                   TOCTOU Race Condition in Wallet Balance Check and Basket Checkout (placeOrder)                             100%
+0846774a  CRITICAL  SQL INJECTION                                                                                       routes/search.ts                  Unauthenticated SQL Injection in searchProducts via q query parameter                                      100%
+442e49a2  MEDIUM    CWE-200                                                                                             routes/securityQuestion.ts        Unauthenticated User Enumeration and Security Question Disclosure in securityQuestion Handler              100%
+d68a3f11  MEDIUM    CWE-200                                                                                             routes/resetPassword.ts           Sensitive User Fields (totpSecret, password hash, deluxeToken) Exposed in Password Reset Response          95%
+eb5ba3af  MEDIUM    CROSS-SITE SCRIPTING (XSS)                                                                          routes/saveLoginIp.ts             Stored XSS via unsanitized True-Client-Ip HTTP header in saveLoginIp                                       100%
+2e744063  MEDIUM    CWE-943                                                                                             routes/updateProductReviews.ts    NoSQL Injection in Product Review Update via Unvalidated req.body.id                                       100%
+76399e01  MEDIUM    CWE-639                                                                                             routes/updateProductReviews.ts    Broken Object Level Authorization (IDOR) Allowing Modification of Other Users' Reviews                     100%
+3db98b5a  CRITICAL  CWE-943, CWE-94                                                                                     routes/trackOrder.ts              NoSQL and Server-Side JavaScript Injection via $where in trackOrder                                        100%
+3cfcf037  CRITICAL  IMPROPER NEUTRALIZATION OF SPECIAL ELEMENTS IN DATA QUERY LOGIC (NOSQL INJECTION / CODE INJECTION)  routes/showProductReviews.ts      NoSQL and JavaScript Code Injection via $where in showProductReviews                                       100%
+e793027f  MEDIUM    CROSS-SITE REQUEST FORGERY (CSRF)                                                                   routes/updateUserProfile.ts       Cross-Site Request Forgery (CSRF) in User Profile Update                                                   100%
+99a6e847  LOW       CWE-1004                                                                                            routes/updateUserProfile.ts       Missing HttpOnly, Secure, and SameSite Flags on Authentication Cookie                                      95%
+9dea1e1f  HIGH      CROSS-SITE SCRIPTING (XSS)                                                                          routes/videoHandler.ts            Stored XSS via unescaped subtitle file injection in promotionVideo                                         100%
+1fce8cbe  HIGH      CODE INJECTION                                                                                      routes/userProfile.ts             Server-Side Code Injection via eval() and Pug SSTI in User Profile                                         100%
+3a7a0cb6  MEDIUM    CROSS-SITE SCRIPTING (XSS)                                                                          routes/userProfile.ts             Stored Cross-Site Scripting (XSS) via Unescaped Username Template Interpolation                            95%
+bd4f5d2d  LOW       CWE-693                                                                                             routes/userProfile.ts             Content-Security-Policy (CSP) Directive Injection via user.profileImage                                    100%
+ba7db455  MEDIUM    CWE-20, CWE-840                                                                                     routes/wallet.ts                  Unvalidated Wallet Balance Manipulation via Negative or Arbitrary Amount in addWalletBalance               100%
+
+Summary: 9 CRITICAL, 14 HIGH, 35 MEDIUM, 6 LOW
+
+Run 'cm report' for detailed analysis, 'cm verify <finding-id>' to validate, or 'cm fix <finding-id>' to generate a patch.
+2026-12-18T21:10:46Z [INFO]  Session log: /root/.codemender/logs/20261218T210124Z_ChA3YjdjNmIzNTk5MGUxOTlhEAgaAmI1KgRtYWlu.log
+2026-12-18T21:10:46Z [INFO]  project config (/workspace/repo/.codemender/config.yaml) changed: scan.max_file_size_kb
+2026-12-18T21:10:46Z [WARN]  project config lowered scan.max_file_size_kb from 2048 to 500
+[WARN] Sandbox DISABLED and command approval OFF: agent commands, build commands and cm verify exploit scripts run on this machine without asking. Code in the scanned repository could steer them. Re-enable the sandbox or command approval (drop --yes, or set tools.confirm_commands: true) unless you trust the repository.
+[INFO] Discovering files in /workspace/repo/terraform...
+
+============================================================
+[INFO] Deep Scan: Concurrent File-by-File Vulnerability Audit...
+============================================================
+[INFO] Deep Scan Sifter: 4 total files discovered
+   Tier 1 Sifter: 4 candidate files in 4 batches, scanning up to 4 batches at a time (a line prints as each batch finishes)
+2026-12-18T21:10:46Z [WARN]  Found 1 Python file(s) that Python may run instead of the readable source: "/workspace/repo/ftp/encrypt.pyc". Re-enable the sandbox to block them.
+[1/4 batches done | 3 running] [OK] terraform/variables.tf (5.5s) | 7.0k tok - 0 vulnerabilities
+[2/4 batches done | 2 running] [OK] terraform/outputs.tf (6.3s) | 6.5k tok - 0 vulnerabilities
+[3/4 batches done | 1 running] [OK] terraform/main.tf (15.4s) | 8.9k tok - 0 vulnerabilities
+[4/4 batches done | 0 running] [ALERT] terraform/networking.tf (24.9s) | 26.6k tok - 2 vulnerabilities
+------------------------------------------------------------
+[INFO] Deep Scan Sifter Complete: 4 files in 4 batches (0 pruned at Tier 0, 4 succeeded, 0 failed) in 25s
+   Batch time: 52s across all batches, about 2.1x parallel
+   Session: ChA5YTBhZTQwNzYyN2M3NzYzEAgaAjMxKgRtYWlu
+   Total tokens consumed: 48.9k (in: 41.5k, cached: 15.0k, out: 1.4k, thinking: 6.0k)
+
+[INFO] Found 2 vulnerabilities:
+
+ID        SEVERITY  TYPE     FILE                     TITLE                                                                      CONFIDENCE
+--------  --------  ----     ----                     -----                                                                      ----------
+3235e7b0  HIGH      CWE-798  terraform/networking.tf  Hardcoded RSA Private Key in AWS IAM Server Certificate                    100%
+694ea53a  MEDIUM    CWE-319  terraform/networking.tf  ALB HTTP Listener Forwards Cleartext Traffic Without Redirecting to HTTPS  95%
+
+Summary: 1 HIGH, 1 MEDIUM
+
+Run 'cm report' for detailed analysis, 'cm verify <finding-id>' to validate, or 'cm fix <finding-id>' to generate a patch.
+2026-12-18T21:11:11Z [INFO]  Session log: /root/.codemender/logs/20261218T211046Z_ChA5YTBhZTQwNzYyN2M3NzYzEAgaAjMxKgRtYWlu.log
+2026-12-18T21:11:11Z [INFO]  project config (/workspace/repo/.codemender/config.yaml) changed: scan.max_file_size_kb
+2026-12-18T21:11:11Z [WARN]  project config lowered scan.max_file_size_kb from 2048 to 500
+[WARN] Sandbox DISABLED and command approval OFF: agent commands, build commands and cm verify exploit scripts run on this machine without asking. Code in the scanned repository could steer them. Re-enable the sandbox or command approval (drop --yes, or set tools.confirm_commands: true) unless you trust the repository.
+[INFO] Discovering files in /workspace/repo/views/themes...
+
+============================================================
+[INFO] Deep Scan: Concurrent File-by-File Vulnerability Audit...
+============================================================
+[INFO] Deep Scan Sifter: 1 total files discovered
+   Tier 0 Pruner: 1 safe files pruned (tests, docs, DTOs, generated, lockfiles) at 0 token cost
+------------------------------------------------------------
+[INFO] Deep Scan Sifter Complete: 1/1 files examined (1 pruned at Tier 0) in 0s
+   No candidate source files required LLM evaluation.
+
+[OK] No vulnerabilities found!
+2026-12-18T21:11:11Z [INFO]  Session log: /root/.codemender/logs/20261218T211111Z_pending.log
+
