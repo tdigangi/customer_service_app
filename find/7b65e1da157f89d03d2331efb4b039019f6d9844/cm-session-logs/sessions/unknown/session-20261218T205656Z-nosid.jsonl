@@ -1,0 +1,2 @@
+{"args":[],"cli_version":"0.28.0","command_id":"e8c4c896-d6df-4c25-b969-5971460b38fa","command_type":"update","is_sandboxed":false,"schema_version":"1","session_id":"","team_id":"","ts":"2026-12-18T20:56:56.614646377Z","type":"command_start","working_dir":"/workspace"}
+{"cli_version":"0.28.0","command_id":"e8c4c896-d6df-4c25-b969-5971460b38fa","duration_ms":553,"exit_code":0,"schema_version":"1","session_id":"","ts":"2026-12-18T20:56:57.051039713Z","type":"command_finish"}

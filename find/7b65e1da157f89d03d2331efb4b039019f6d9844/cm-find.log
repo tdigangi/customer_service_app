@@ -1,0 +1,45 @@
+2026-12-18T20:57:08Z [INFO]  project config (/workspace/repo/.codemender/config.yaml) changed: scan.max_file_size_kb
+2026-12-18T20:57:08Z [WARN]  project config lowered scan.max_file_size_kb from 2048 to 500
+[WARN] Sandbox DISABLED and command approval OFF: agent commands, build commands and cm verify exploit scripts run on this machine without asking. Code in the scanned repository could steer them. Re-enable the sandbox or command approval (drop --yes, or set tools.confirm_commands: true) unless you trust the repository.
+
+============================================================
+[INFO] Impact-Aware PR Delta Scan (--diff=merge-base(origin/main))
+============================================================
+   Modified files in PR: 2
+     * test/server/diagnostics.unit.test.ts
+2026-12-18T20:57:08Z [WARN]  --diff ignored project override(s) [scan.max_file_size_kb] for 1-hop impact resolution
+[WARN] --diff ignored repository config override(s) (scan.max_file_size_kb) during 1-hop impact resolution; using default scan settings
+     * utils/diagnostics.js
+   Modified symbols: describe, isValidHost, testHostConnectivity
+[WARN] Impact expansion truncated (9 candidate files identified, capped at 3).
+   Some 1-hop caller/callee dependencies were excluded to maintain the performance SLA.
+   1-Hop Impacted Neighbors: 3 file(s)
+     * routes/chat.ts (Tier 2: sibling module caller of 'describe')
+     * data/static/codefixes/chatbotGreedyInjectionChallenge_1.ts (Tier 3: calls modified symbol 'describe')
+     * data/static/codefixes/chatbotGreedyInjectionChallenge_2_correct.ts (Tier 3: calls modified symbol 'describe')
+   Running 4 diff audit jobs with 4 concurrent workers...
+
+2026-12-18T20:57:09Z [WARN]  Found 1 Python file(s) that Python may run instead of the readable source: "/workspace/repo/ftp/encrypt.pyc". Re-enable the sandbox to block them.
+2026-12-18T20:57:09Z [WARN]  Found 1 Python file(s) that Python may run instead of the readable source: "/workspace/repo/ftp/encrypt.pyc". Re-enable the sandbox to block them.
+2026-12-18T20:57:09Z [WARN]  Found 1 Python file(s) that Python may run instead of the readable source: "/workspace/repo/ftp/encrypt.pyc". Re-enable the sandbox to block them.
+2026-12-18T20:57:09Z [WARN]  Found 1 Python file(s) that Python may run instead of the readable source: "/workspace/repo/ftp/encrypt.pyc". Re-enable the sandbox to block them.
+[1/4] [OK] routes/chat.ts [1-hop neighbor] (6.3s) | 11.9k tok - 0 vulnerabilities
+[2/4] [OK] data/static/codefixes/chatbotGreedyInjectionChallenge_1.ts [1-hop neighbor] (10.7s) | 9.3k tok - 0 vulnerabilities
+[3/4] [OK] data/static/codefixes/chatbotGreedyInjectionChallenge_2_correct.ts [1-hop neighbor] (14.6s) | 9.4k tok - 0 vulnerabilities
+2026-12-18T20:57:24Z [INFO]  [Step 1] grep_search -> pattern="testHostConnectivity|diagnostics" path=/workspace/repo
+2026-12-18T20:57:25Z [INFO]     Tool completed: grep_search (took 849ms)
+2026-12-18T20:57:26Z [INFO]     Result submitted (submit 1.379s)
+2026-12-18T20:57:33Z [INFO]  [Step 2] run_command -> node -e "const net = require('net'); console.log('zone:', net.isIP('fe80::1%e...
+2026-12-18T20:57:33Z [INFO]  Omitted credential-like environment variables from subprocesses: ACTIONS_BOT_TOKEN (set CM_KEEP_TARGET_ENV=1 to keep non-CM_* variables)
+2026-12-18T20:57:34Z [INFO]     Tool completed: run_command (took 246ms)
+2026-12-18T20:57:35Z [INFO]     Result submitted (submit 1.729s)
+2026-12-18T20:57:40Z [INFO]  Completed 2 tool steps in 31s | Tokens: 25k in / 196 out / 27k total
+[4/4] [OK] utils/diagnostics.js [changed] (30.7s) | 27.3k tok - 0 vulnerabilities
+------------------------------------------------------------
+[INFO] PR Delta Scan Complete: 4 jobs (4 succeeded, 0 failed) in 31s
+   Session: ChAwMzc3YzU1YjkyZjEyOTk3EAgaAjVkKgRtYWlu
+   Total tokens consumed: 57.8k (in: 53.6k | out: 482 | thought: 3.8k | tool: 0)
+No findings. Run 'cm find <path>' to scan for vulnerabilities.
+
+[OK] CI Gate Passed: 0 blocking vulnerabilities detected in PR diff.
+2026-12-18T20:57:40Z [INFO]  Session log: /root/.codemender/logs/20261218T205708Z_ChAwMzc3YzU1YjkyZjEyOTk3EAgaAjVkKgRtYWlu.log

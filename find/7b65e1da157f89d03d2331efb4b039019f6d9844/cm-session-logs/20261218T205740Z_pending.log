@@ -1,0 +1,43 @@
+=== CodeMender session log started at 2026-12-18T20:57:40Z ===
+2026-12-18T20:57:40Z [WARN ] Skipping the automatic update check: not an interactive terminal. Run 'cm update' to update explicitly.
+2026-12-18T20:57:40Z [INFO ] project config (/workspace/repo/.codemender/config.yaml) changed: scan.max_file_size_kb
+2026-12-18T20:57:40Z [WARN ] project config lowered scan.max_file_size_kb from 2048 to 500
+# CodeMender Security Report
+
+[OK] No findings.
+2026-12-18T20:57:40Z [INFO ] Session log: /root/.codemender/logs/20261218T205740Z_pending.log
+=== Session log ended at 2026-12-18T20:57:40Z ===
+=== CodeMender session log started at 2026-12-18T20:57:40Z ===
+2026-12-18T20:57:40Z [INFO ] project config (/workspace/repo/.codemender/config.yaml) changed: scan.max_file_size_kb
+2026-12-18T20:57:40Z [WARN ] project config lowered scan.max_file_size_kb from 2048 to 500
+[]
+2026-12-18T20:57:40Z [INFO ] Session log: /root/.codemender/logs/20261218T205740Z_pending.log
+=== Session log ended at 2026-12-18T20:57:40Z ===
+=== CodeMender session log started at 2026-12-18T20:57:40Z ===
+2026-12-18T20:57:40Z [INFO ] project config (/workspace/repo/.codemender/config.yaml) changed: scan.max_file_size_kb
+2026-12-18T20:57:40Z [WARN ] project config lowered scan.max_file_size_kb from 2048 to 500
+{
+  "$schema": "https://raw.githubusercontent.com/oasis-tcs/sarif-spec/main/sarif-2.1/schema/sarif-schema-2.1.0.json",
+  "version": "2.1.0",
+  "runs": [
+    {
+      "tool": {
+        "driver": {
+          "name": "CodeMender",
+          "version": "dev",
+          "rules": []
+        }
+      },
+      "results": []
+    }
+  ]
+}
+2026-12-18T20:57:40Z [INFO ] Session log: /root/.codemender/logs/20261218T205740Z_pending.log
+=== Session log ended at 2026-12-18T20:57:40Z ===
+=== CodeMender session log started at 2026-12-18T20:57:40Z ===
+2026-12-18T20:57:40Z [INFO ] project config (/workspace/repo/.codemender/config.yaml) changed: scan.max_file_size_kb
+2026-12-18T20:57:40Z [WARN ] project config lowered scan.max_file_size_kb from 2048 to 500
+[INFO] HTML report written to file:///root/.codemender/reports/report.html
+[INFO] Hint: use --open to open the report in your browser
+2026-12-18T20:57:40Z [INFO ] Session log: /root/.codemender/logs/20261218T205740Z_pending.log
+=== Session log ended at 2026-12-18T20:57:40Z ===
