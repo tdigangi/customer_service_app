@@ -1,0 +1,511 @@
+name: CodeMender ChatOps Handler
+
+on:
+  issue_comment:
+    types: [created]
+
+permissions:
+  contents: write
+  issues: write
+  pull-requests: write
+  id-token: write
+
+jobs:
+  handle-chatops:
+    if: startsWith(github.event.comment.body, '/cm ') || startsWith(github.event.comment.body, '/codemender ') || github.event.comment.body == '/cm' || github.event.comment.body == '/codemender'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Acknowledge Command with Reaction
+        uses: actions/github-script@60a0d83039c74a4aee543508d2ffcb1c3799cdea # v7.0.1
+        with:
+          script: |
+            github.rest.reactions.createForIssueComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              comment_id: context.payload.comment.id,
+              content: 'eyes'
+            });
+
+      - name: Parse ChatOps Command, Flags & Finding ID
+        id: parse
+        env:
+          COMMENT_BODY: ${{ github.event.comment.body }}
+          ISSUE_TITLE: ${{ github.event.issue.title }}
+        run: |
+          python3 - << 'PYEOF'
+          import os, re, shlex
+
+          body = os.environ.get("COMMENT_BODY", "")
+          issue_title = os.environ.get("ISSUE_TITLE", "")
+
+          # Extract only the first /cm or /codemender command line (ignore trailing comment lines)
+          cmd_line = ""
+          for line in body.splitlines():
+              s = line.strip()
+              if s.startswith("/cm") or s.startswith("/codemender"):
+                  cmd_line = s
+                  break
+
+          try:
+              tokens = shlex.split(cmd_line)
+          except ValueError:
+              tokens = cmd_line.split()
+
+          cmd = tokens[1].lower() if len(tokens) > 1 else "help"
+          if cmd == "lookback":
+              cmd = "hunt"
+
+          skip_exploit = "false"
+          seed_demo = "false"
+          force_model = "false"
+          refresh_models = "false"
+          lookback_days = ""
+          model_raw = ""
+          positional = []
+
+          i = 2
+          while i < len(tokens):
+              tok = tokens[i]
+              if tok in ("--skip-exploit", "--skip-exploit-verification"):
+                  skip_exploit = "true"
+                  i += 1
+              elif tok == "--seed-demo":
+                  seed_demo = "true"
+                  i += 1
+              elif tok == "--force-model":
+                  force_model = "true"
+                  i += 1
+              elif tok == "--refresh":
+                  refresh_models = "true"
+                  i += 1
+              elif tok in ("--model", "-m"):
+                  if i + 1 < len(tokens):
+                      model_raw = tokens[i + 1].strip().strip("`'\"")
+                      i += 2
+                  else:
+                      i += 1
+              elif tok.startswith("--model="):
+                  model_raw = tok.split("=", 1)[1].strip().strip("`'\"")
+                  i += 1
+              elif tok.startswith("-m="):
+                  model_raw = tok.split("=", 1)[1].strip().strip("`'\"")
+                  i += 1
+              elif tok == "--days":
+                  if i + 1 < len(tokens) and tokens[i + 1].isdigit():
+                      lookback_days = tokens[i + 1]
+                      i += 2
+                  else:
+                      i += 1
+              elif tok.startswith("--days="):
+                  val = tok.split("=", 1)[1]
+                  if val.isdigit():
+                      lookback_days = val
+                  i += 1
+              elif re.match(r"^[0-9]+d$", tok):
+                  lookback_days = tok[:-1]
+                  i += 1
+              elif tok.startswith("-"):
+                  # Ignore unrecognized flags safely so they are not misread as vuln IDs
+                  i += 1
+              else:
+                  positional.append(tok)
+                  i += 1
+
+          vuln_id = ""
+          target_path = "."
+          if cmd == "find":
+              if positional:
+                  target_path = positional[0]
+          elif cmd in ("verify", "fix", "hunt"):
+              if positional:
+                  vuln_id = positional[0]
+              if not vuln_id:
+                  m = re.search(r"\(([a-f0-9]{8})\)", issue_title)
+                  if m:
+                      vuln_id = m.group(1)
+
+          # Normalize & validate model choice
+          use_auto = "false"
+          model = ""
+          model_error = ""
+          if model_raw:
+              low = model_raw.lower()
+              if low in ("auto", "default", "default (auto)", "cm-default"):
+                  use_auto = "true"
+                  model = ""
+              elif not re.match(r"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,80}$", model_raw):
+                  model_error = "invalid_format"
+                  model = model_raw
+              elif "cyber" in low:
+                  model_error = "cyber_blocked"
+                  model = model_raw
+              else:
+                  model = model_raw
+
+          # Default to gemini-4-hydrogen when no explicit model flag was supplied
+          effective_model = "" if use_auto == "true" else (model or "gemini-4-hydrogen")
+
+          outputs = {
+              "command": cmd,
+              "vuln_id": vuln_id,
+              "target_path": target_path,
+              "skip_exploit": skip_exploit,
+              "seed_demo": seed_demo,
+              "lookback_days": lookback_days,
+              "requested_model": model,
+              "effective_model": effective_model,
+              "use_auto_model": use_auto,
+              "force_model": force_model,
+              "refresh_models": refresh_models,
+              "model_error": model_error,
+          }
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              for k, v in outputs.items():
+                  safe_v = str(v).replace("\n", " ").replace("\r", " ")
+                  out.write(f"{k}={safe_v}\n")
+
+          print(f"Parsed ChatOps: {outputs}")
+          PYEOF
+
+      - name: Authenticate to Google Cloud (Workload Identity Federation)
+        uses: google-github-actions/auth@71f986410dfbc7added4569d411d040a91dc6935 # v2.1.8
+        with:
+          workload_identity_provider: 'projects/675447268546/locations/global/workloadIdentityPools/codemender-pool/providers/github-provider'
+          service_account: 'codemender-ci-dispatcher@cm-gh-506516.iam.gserviceaccount.com'
+
+      - name: Load Available Models Catalog from GCS
+        id: load_models
+        env:
+          CMD: ${{ steps.parse.outputs.command }}
+          REFRESH_MODELS: ${{ steps.parse.outputs.refresh_models }}
+        run: |
+          if [ "${CMD}" = "models" ] && [ "${REFRESH_MODELS}" = "true" ]; then
+            echo "🔄 Refreshing live model catalog via Cloud Run (cm models)..."
+            gcloud run jobs execute codemender-worker \
+              --region="us-west1" \
+              --wait \
+              --update-env-vars="CM_ACTION=sync-models,ARTIFACTS_BUCKET=codemender-artifacts-cm-gh-506516,SYNC_AUTO_MERGE=true" || true
+          fi
+          gcloud storage cp "gs://codemender-artifacts-cm-gh-506516/_config/available-models.json" /tmp/available-models.json 2>/dev/null || echo '{}' > /tmp/available-models.json
+
+      - name: Validate Model & Handle /cm models or /cm help
+        id: validate_and_info
+        uses: actions/github-script@60a0d83039c74a4aee543508d2ffcb1c3799cdea # v7.0.1
+        env:
+          CMD: ${{ steps.parse.outputs.command }}
+          REQUESTED_MODEL: ${{ steps.parse.outputs.requested_model }}
+          USE_AUTO: ${{ steps.parse.outputs.use_auto_model }}
+          MODEL_ERROR: ${{ steps.parse.outputs.model_error }}
+          REFRESH_MODELS: ${{ steps.parse.outputs.refresh_models }}
+        with:
+          script: |
+            const fs = require('fs');
+            const cmd = process.env.CMD;
+            const reqModel = process.env.REQUESTED_MODEL || '';
+            const useAuto = process.env.USE_AUTO === 'true';
+            const modelError = process.env.MODEL_ERROR || '';
+            const issueNumber = context.payload.issue.number;
+            const manualUrl = `https://github.com/${context.repo.owner}/${context.repo.repo}/actions/workflows/codemender-manual.yml`;
+
+            let catalog = {};
+            try {
+              catalog = JSON.parse(fs.readFileSync('/tmp/available-models.json', 'utf8'));
+            } catch (e) {
+              catalog = {};
+            }
+
+            const models = Array.isArray(catalog.models) ? catalog.models : [];
+            const excluded = Array.isArray(catalog.excluded_models) ? catalog.excluded_models : [];
+            const modelMap = new Map(models.map(m => [m.id, m]));
+
+            const renderModelsTable = () => {
+              if (!models.length) {
+                return '_Model catalog has not been synced yet. Run `/cm models --refresh` to populate it from `cm models`._';
+              }
+              const rows = models.map(m => {
+                const tags = [];
+                if (m.default) tags.push('CLI default');
+                if (m.find_fix_only) tags.push('`find` & `fix` only');
+                if (!tags.length) tags.push('`find`, `verify`, `fix`');
+                return `| \`${m.id}\` | ${tags.join(', ')} |`;
+              });
+              const meta = catalog.updated_at
+                ? `\n*Synced from \`cm models\` (${catalog.cm_version || 'cm'}) at \`${catalog.updated_at}\`. Allowlist-only cyber models are excluded.*`
+                : '';
+              return `| Model ID | Notes |\n| :--- | :--- |\n${rows.join('\n')}${meta}`;
+            };
+
+            const usageExamples = [
+              '- `/cm fix --model gemini-4-hydrogen` — Remediate this issue with a specific model',
+              '- `/cm verify --model gemini-3.8-flash` — Verify exploit in sandbox with a specific model',
+              '- `/cm fix --model auto` — Let CodeMender auto-select its catalog default model',
+              '- `/cm models` *(or `/cm models --refresh`)* — List (or live-refresh) available models',
+              `- **[Manual Trigger UI](${manualUrl})** — Select any synced model from the Actions dropdown`
+            ].join('\n');
+
+            if (cmd === 'models' || cmd === 'help') {
+              const title = cmd === 'models'
+                ? '### 🧠 Available CodeMender Models'
+                : '### 🛡️ CodeMender ChatOps Commands & Models';
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: issueNumber,
+                body: `${title}\n\n${renderModelsTable()}\n\n#### 💬 ChatOps Usage\n${usageExamples}`
+              });
+              core.setOutput('can_proceed', 'false');
+              core.setOutput('unlisted_model_note', '');
+              return;
+            }
+
+            if (modelError === 'invalid_format') {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: issueNumber,
+                body: `### ⚠️ Invalid Model Name\n\n\`${reqModel}\` is not a valid model identifier.\n\n#### Available Models\n${renderModelsTable()}`
+              });
+              core.setOutput('can_proceed', 'false');
+              core.setOutput('unlisted_model_note', '');
+              return;
+            }
+
+            if (modelError === 'cyber_blocked' || (reqModel && excluded.includes(reqModel))) {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: issueNumber,
+                body: `### 🚫 Model Not Enabled on This Project\n\n\`${reqModel}\` is an allowlist-only cyber model and is disabled on this project.\n\n#### Available Models\n${renderModelsTable()}\n\n👉 Try re-running with one of the models above, e.g. \`/cm ${cmd} --model gemini-4-hydrogen\`.`
+              });
+              core.setOutput('can_proceed', 'false');
+              core.setOutput('unlisted_model_note', '');
+              return;
+            }
+
+            if (cmd === 'verify' && reqModel && modelMap.has(reqModel) && modelMap.get(reqModel).find_fix_only) {
+              const rec = (catalog.command_defaults && catalog.command_defaults.verify) || catalog.default_model || 'gemini-3.8-flash';
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: issueNumber,
+                body: `### ⚠️ Model Unsupported for \`cm verify\`\n\n\`${reqModel}\` supports \`cm find\` and \`cm fix\` only.\n\n👉 Run \`/cm verify --model ${rec}\` (or \`/cm verify --model auto\`) instead.`
+              });
+              core.setOutput('can_proceed', 'false');
+              core.setOutput('unlisted_model_note', '');
+              return;
+            }
+
+            let unlistedNote = '';
+            if (reqModel && !useAuto && models.length > 0 && !modelMap.has(reqModel)) {
+              unlistedNote = `> ℹ️ \`${reqModel}\` was not in the last cached \`cm models\` snapshot — attempting directly via \`cm\`. Run \`/cm models\` to view cached models.`;
+            }
+
+            core.setOutput('can_proceed', 'true');
+            core.setOutput('unlisted_model_note', unlistedNote);
+
+      - name: Check Verification Prerequisite for Hunt
+        id: check_verify
+        if: steps.validate_and_info.outputs.can_proceed == 'true'
+        uses: actions/github-script@60a0d83039c74a4aee543508d2ffcb1c3799cdea # v7.0.1
+        env:
+          CMD: ${{ steps.parse.outputs.command }}
+          VULN_ID: ${{ steps.parse.outputs.vuln_id }}
+        with:
+          script: |
+            const cmd = process.env.CMD;
+            const vulnId = process.env.VULN_ID;
+            const issueNumber = context.payload.issue.number;
+            if (cmd !== 'hunt') {
+              core.setOutput('can_proceed', 'true');
+              return;
+            }
+
+            const candidatePaths = [
+              `verify/issue-${issueNumber}-${vulnId}/exploit/exploit.sh`,
+              `verify/${vulnId}/exploit/exploit.sh`
+            ];
+            let foundPath = '';
+            for (const p of candidatePaths) {
+              try {
+                await github.rest.repos.getContent({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  path: p,
+                  ref: 'codemender/artifacts'
+                });
+                foundPath = p;
+                break;
+              } catch (e) {
+                // Not found at this path
+              }
+            }
+
+            if (!foundPath) {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: issueNumber,
+                body: `### Codemender Payload log search\n\n⚠️ **Verification Required First (\`/cm verify\`)**\n\n\`/cm hunt\` builds its payload log search queries from the verified sandbox exploit script (\`exploit.sh\`) generated during verification.\n\n👉 **Next Step:** Comment \`/cm verify\` on this issue first. Once CodeMender verifies the exploit in the sandbox and generates \`exploit.sh\`, re-run \`/cm hunt\` (or \`/cm hunt --seed-demo\`).`
+              });
+              core.setOutput('can_proceed', 'false');
+              return;
+            }
+
+            core.setOutput('can_proceed', 'true');
+
+      - name: Post Initial Status Comment
+        id: post_init
+        if: steps.validate_and_info.outputs.can_proceed == 'true' && steps.check_verify.outputs.can_proceed == 'true'
+        uses: actions/github-script@60a0d83039c74a4aee543508d2ffcb1c3799cdea # v7.0.1
+        env:
+          CMD: ${{ steps.parse.outputs.command }}
+          VULN_ID: ${{ steps.parse.outputs.vuln_id }}
+          TARGET_PATH: ${{ steps.parse.outputs.target_path }}
+          EFFECTIVE_MODEL: ${{ steps.parse.outputs.effective_model }}
+          USE_AUTO: ${{ steps.parse.outputs.use_auto_model }}
+          FORCE_MODEL: ${{ steps.parse.outputs.force_model }}
+          SKIP_EXPLOIT: ${{ steps.parse.outputs.skip_exploit }}
+          UNLISTED_NOTE: ${{ steps.validate_and_info.outputs.unlisted_model_note }}
+        with:
+          script: |
+            const cmd = process.env.CMD;
+            const vulnId = process.env.VULN_ID;
+            const targetPath = process.env.TARGET_PATH || '.';
+            const useAuto = process.env.USE_AUTO === 'true';
+            const forceModel = process.env.FORCE_MODEL === 'true';
+            const skipExploit = process.env.SKIP_EXPLOIT === 'true';
+            const unlistedNote = process.env.UNLISTED_NOTE || '';
+            const runUrl = `https://github.com/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
+            const baseModel = useAuto ? 'default (cm auto)' : (process.env.EFFECTIVE_MODEL || 'gemini-4-hydrogen');
+            const modelName = (cmd === 'find') ? `${baseModel} (--deep)` : baseModel;
+            const flags = [];
+            if (skipExploit) flags.push('static verification');
+            if (forceModel) flags.push('--force-model');
+            const flagDesc = flags.length ? ` *(${flags.join(', ')})*` : '';
+            const targetArg = (cmd === 'find') ? (targetPath !== '.' ? ` ${targetPath}` : '') : (vulnId ? ` ${vulnId}` : '');
+            const extraNote = unlistedNote ? `\n\n${unlistedNote}` : '';
+            
+            const comment = await github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.payload.issue.number,
+              body: `🛡️ **CodeMender** is executing \`cm ${cmd}${targetArg}\` (\`${modelName}\`)${flagDesc}\n\n⏳ **Status:** Launching via Cloud Run\n🔗 **Run:** [View Execution](${runUrl})${extraNote}`
+            });
+            return comment.data.id;
+
+      - name: Execute Cloud Run Worker
+        id: run_worker
+        if: steps.validate_and_info.outputs.can_proceed == 'true' && steps.check_verify.outputs.can_proceed == 'true'
+        env:
+          REPO_NAME: ${{ github.repository }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          CMD: ${{ steps.parse.outputs.command }}
+          VULN_ID: ${{ steps.parse.outputs.vuln_id }}
+          TARGET_PATH: ${{ steps.parse.outputs.target_path }}
+          EFFECTIVE_MODEL: ${{ steps.parse.outputs.effective_model }}
+          USE_AUTO: ${{ steps.parse.outputs.use_auto_model }}
+          FORCE_MODEL: ${{ steps.parse.outputs.force_model }}
+          SKIP_EXPLOIT: ${{ steps.parse.outputs.skip_exploit }}
+          SEED_DEMO: ${{ steps.parse.outputs.seed_demo }}
+          LOOKBACK_DAYS: ${{ steps.parse.outputs.lookback_days }}
+          ACTOR_NAME: ${{ github.actor }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+        run: |
+          TARGET_REF="${DEFAULT_BRANCH:-main}"
+          echo "🚀 Executing CodeMender on Cloud Run (Command: ${CMD}, Model: ${EFFECTIVE_MODEL:-default (cm auto)}, Vuln ID: ${VULN_ID}, Ref: ${TARGET_REF}, Skip Exploit: ${SKIP_EXPLOIT}, Force Model: ${FORCE_MODEL})..."
+          for attempt in 1 2 3 4; do
+            if gcloud run jobs execute codemender-worker \
+              --region="us-west1" \
+              --wait \
+              --update-env-vars="REPO=${REPO_NAME},REF=${TARGET_REF},COMMAND=bash /entrypoint.sh,CM_ACTION=${CMD},SCAN_MODE=deep,USE_CM_AUTO_MODEL=${USE_AUTO},FORCE_MODEL=${FORCE_MODEL},CM_EXPLICIT_MODEL=${EFFECTIVE_MODEL},SCAN_MODEL=${EFFECTIVE_MODEL},REMEDIATION_MODEL=${EFFECTIVE_MODEL},TARGET_PATH=${TARGET_PATH},VULN_ID=${VULN_ID},SKIP_EXPLOIT_VERIFICATION=${SKIP_EXPLOIT},SEED_DEMO_LOGS=${SEED_DEMO},LOOKBACK_DAYS=${LOOKBACK_DAYS},AUTO_PR=true,TRIGGER=chatops,ACTOR=${ACTOR_NAME},ISSUE_NUMBER=${ISSUE_NUMBER},ARTIFACTS_BUCKET=codemender-artifacts-cm-gh-506516"; then
+              break
+            fi
+            if [ "${attempt}" -lt 4 ]; then
+              echo "⏳ Attempt ${attempt} failed (WIF IAM may still be propagating); retrying in 20s..."
+              sleep 20
+            else
+              exit 1
+            fi
+          done
+
+      - name: Post Completion Status Comment
+        if: always() && steps.validate_and_info.outputs.can_proceed == 'true' && steps.check_verify.outputs.can_proceed == 'true'
+        uses: actions/github-script@60a0d83039c74a4aee543508d2ffcb1c3799cdea # v7.0.1
+        env:
+          CMD: ${{ steps.parse.outputs.command }}
+          VULN_ID: ${{ steps.parse.outputs.vuln_id }}
+          EFFECTIVE_MODEL: ${{ steps.parse.outputs.effective_model }}
+          USE_AUTO: ${{ steps.parse.outputs.use_auto_model }}
+          SKIP_EXPLOIT: ${{ steps.parse.outputs.skip_exploit }}
+          OUTCOME: ${{ steps.run_worker.outcome }}
+        with:
+          script: |
+            const cmd = process.env.CMD;
+            const vulnId = process.env.VULN_ID;
+            const useAuto = process.env.USE_AUTO === 'true';
+            const modelLabel = useAuto ? 'default (cm auto)' : (process.env.EFFECTIVE_MODEL || 'gemini-4-hydrogen');
+            const skipExploit = process.env.SKIP_EXPLOIT === 'true';
+            const outcome = process.env.OUTCOME;
+            const runUrl = `https://github.com/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
+            
+            let statusEmoji = outcome === 'success' ? '✅' : '❌';
+            let statusText = outcome === 'success' ? 'completed' : 'failed';
+            
+            let extraDetails = '';
+            if (cmd === 'fix' && outcome === 'success') {
+              try {
+                const prs = await github.rest.pulls.list({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  head: `${context.repo.owner}:codemender/fix-${vulnId}`,
+                  state: 'all'
+                });
+                if (prs.data && prs.data.length > 0) {
+                  const pr = prs.data[0];
+                  extraDetails = `\n\n👉 **[Review Pull Request #${pr.number}: ${pr.title}](${pr.html_url})**`;
+                } else {
+                  extraDetails = `\n\n🔀 **Pull Request:** [View Pull Requests](https://github.com/${context.repo.owner}/${context.repo.repo}/pulls)`;
+                }
+              } catch (e) {
+                extraDetails = `\n\n🔀 **Pull Request:** [View Pull Requests](https://github.com/${context.repo.owner}/${context.repo.repo}/pulls)`;
+              }
+
+              if (vulnId) {
+                const patchFile = `codemender-fix-${vulnId}.patch`;
+                const patchPath = `fix/${vulnId}/${patchFile}`;
+                try {
+                  await github.rest.repos.getContent({
+                    owner: context.repo.owner,
+                    repo: context.repo.repo,
+                    path: patchPath,
+                    ref: 'codemender/artifacts'
+                  });
+                  const baseUrl = `https://github.com/${context.repo.owner}/${context.repo.repo}`;
+                  const patchRawUrl = `${baseUrl}/raw/codemender/artifacts/${patchPath}`;
+                  const patchBlobUrl = `${baseUrl}/blob/codemender/artifacts/${patchPath}`;
+                  const guideRawUrl = `${baseUrl}/raw/codemender/artifacts/fix/${vulnId}/APPLY_PATCH.md`;
+                  const guideBlobUrl = `${baseUrl}/blob/codemender/artifacts/fix/${vulnId}/APPLY_PATCH.md`;
+                  const isPrivateRepo = Boolean(context.payload.repository && context.payload.repository.private);
+                  const privateNote = isPrivateRepo
+                    ? `\n> *Private fork: download \`${patchFile}\` and \`APPLY_PATCH.md\` and attach/send them directly to the upstream maintainer (they cannot access links to this private repo).*`
+                    : '';
+                  extraDetails += `\n\n🩹 **Upstream Maintainer Patch:** [⬇️ Download \`${patchFile}\`](${patchRawUrl}) ([📄 View Diff](${patchBlobUrl})) &bull; [📖 Download \`APPLY_PATCH.md\`](${guideRawUrl}) ([👁️ View Guide](${guideBlobUrl}))${privateNote}`;
+                  extraDetails += `\n\n<details>\n<summary>📋 Upstream Maintainer Instructions (Apply <code>${patchFile}</code>)</summary>\n\n\`\`\`bash\n# 1. Inspect & dry-run (no files modified)\ngit apply --stat ${patchFile}\ngit apply --check ${patchFile}\n\n# 2. Apply as a Git commit (recommended; preserves commit metadata)\ngit checkout -b fix/security-${vulnId}\ngit am --3way ${patchFile}\n\n# Alternative: apply to working tree only (without committing)\n# git apply --3way ${patchFile}\n\n# Non-Git fallback:\n# patch -p1 < ${patchFile}\n\`\`\`\n\n*Tip: If applying from a nested monorepo/demo subfolder (e.g. \`apps/<project>/\`), pass \`-p3\` (\`git am -p3 --3way ${patchFile}\`); for a single-level subfolder pass \`-p2\`.*\n</details>`;
+                } catch (e) {
+                  // No .patch artifact published (e.g. cm fix produced no diff)
+                }
+              }
+            } else if (cmd === 'verify' && outcome === 'success') {
+              extraDetails = skipExploit 
+                ? `\n\n🔬 Static code verification completed.` 
+                : `\n\n🔬 Sandbox verification session completed.`;
+            } else if (cmd === 'hunt' && outcome === 'success') {
+              extraDetails = `\n\n🕵️‍♂️ Google Cloud Logging payload log search completed.`;
+            }
+            
+            await github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.payload.issue.number,
+              body: `${statusEmoji} **CodeMender:** \`cm ${cmd} ${vulnId}\` (\`${modelLabel}\`) ${statusText}${extraDetails}\n\n🔗 **Details:** [View Run Summary](${runUrl})`
+            });

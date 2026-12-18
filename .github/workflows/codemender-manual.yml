@@ -1,0 +1,779 @@
+name: CodeMender Manual Trigger
+
+on:
+  workflow_dispatch:
+    inputs:
+      command:
+        description: 'CodeMender Command'
+        required: true
+        type: choice
+        options:
+          - 'find'
+          - 'verify'
+          - 'fix'
+          - 'hunt'
+          - 'batch-fix (grouped PRs)'
+        default: 'find'
+      model:
+        description: 'LLM Model (synced from cm models; excludes allowlist-only cyber models)'
+        required: false
+        type: choice
+        options:
+          # BEGIN CODEMENDER_MODELS
+          - 'default (auto)'
+          - 'gemini-3.1-pro-preview'
+          - 'gemini-3.5-flash'
+          - 'gemini-3.7-flash'
+          - 'gemini-3.8-flash'
+          - 'gemini-4-argon'
+          - 'gemini-4-carbon'
+          - 'gemini-4-hydrogen'
+          - 'gemini-4-neon'
+          # END CODEMENDER_MODELS
+        default: 'gemini-4-hydrogen'
+      target_ref:
+        description: 'Target Branch, Tag, or Commit SHA'
+        required: true
+        default: 'main'
+      target_path:
+        description: 'Directory to scan ("all" for parallel sharded scan, or path filter e.g. "apps/go-echo", "x-pack/plugins/fleet/server", or ".")'
+        required: false
+        default: 'all'
+      scan_strategy:
+        description: '[find + target_path=all] Monorepo sharding strategy (auto = 1 wave of 8 attack-surface shards on mega-monorepos)'
+        required: false
+        type: choice
+        options:
+          - 'auto'
+          - 'attack_surface_top_k'
+          - 'full_sharded_sweep'
+        default: 'auto'
+      vuln_id:
+        description: 'Vulnerability ID for verify/fix/hunt, or comma-separated issue #s/IDs for batch-fix'
+        required: false
+        default: ''
+      auto_create_pr:
+        description: 'Automatically author remediation PR(s) upon fix / batch-fix'
+        required: true
+        type: boolean
+        default: true
+      skip_exploit_verification:
+        description: 'Skip dynamic exploit execution during verify (static verification only)'
+        required: false
+        type: boolean
+        default: false
+      batch_severities:
+        description: '[batch-fix] Severity / verification filter for open CodeMender issues'
+        required: false
+        type: choice
+        options:
+          - 'critical,high'
+          - 'critical'
+          - 'critical,high,medium'
+          - 'verified_only (critical,high)'
+          - 'all'
+        default: 'critical,high'
+      batch_grouping:
+        description: '[batch-fix] PR grouping strategy and max findings per PR'
+        required: false
+        type: choice
+        options:
+          - 'per_component (max 5/PR)'
+          - 'per_component (max 8/PR)'
+          - 'per_file (max 5/PR)'
+          - 'per_issue (1/PR)'
+          - 'single_pr (max 10)'
+        default: 'per_component (max 5/PR)'
+      batch_dry_run:
+        description: '[batch-fix] Preview grouped PR plan in Job Summary without launching Cloud Run workers'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  setup:
+    name: Determine Targets / Batch Plan
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      issues: read
+    outputs:
+      mode: ${{ steps.finalize_mode.outputs.mode }}
+      targets: ${{ steps.finalize_mode.outputs.targets }}
+      scan_shards: ${{ steps.plan_sharded_scan.outputs.scan_shards }}
+      scan_plan_uri: ${{ steps.plan_sharded_scan.outputs.scan_plan_uri }}
+      scan_run_id: ${{ steps.plan_sharded_scan.outputs.scan_run_id }}
+      batch_groups: ${{ steps.build_batch_plan.outputs.batch_groups }}
+      has_groups: ${{ steps.build_batch_plan.outputs.has_groups }}
+      plan_uri: ${{ steps.upload_batch_plan.outputs.plan_uri }}
+    steps:
+      - name: Classify Execution Mode
+        id: resolve_mode
+        env:
+          CMD: ${{ inputs.command }}
+          TARGET_PATH: ${{ inputs.target_path }}
+        run: |
+          TP_TRIM=$(echo "${TARGET_PATH}" | xargs)
+          if [[ "${CMD}" == batch-fix* ]]; then
+            echo "mode=batch" >> "$GITHUB_OUTPUT"
+          elif [ "${CMD}" = "find" ] && { [ -z "${TP_TRIM}" ] || [ "${TP_TRIM}" = "all" ] || [ "${TP_TRIM}" = "all (parallel)" ] || [ "${TP_TRIM}" = "*" ]; }; then
+            echo "mode=sharded-find" >> "$GITHUB_OUTPUT"
+          else
+            echo "mode=standard" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Authenticate to Google Cloud (Sharded Find Planner)
+        if: steps.resolve_mode.outputs.mode == 'sharded-find'
+        uses: google-github-actions/auth@71f986410dfbc7added4569d411d040a91dc6935 # v2.1.8
+        with:
+          workload_identity_provider: 'projects/675447268546/locations/global/workloadIdentityPools/codemender-pool/providers/github-provider'
+          service_account: 'codemender-ci-dispatcher@cm-gh-506516.iam.gserviceaccount.com'
+
+      - name: Plan Sharded Monorepo Scan & Warm GCS Profile Cache (Cloud Run Stage 1)
+        id: plan_sharded_scan
+        if: steps.resolve_mode.outputs.mode == 'sharded-find'
+        env:
+          REPO_NAME: ${{ github.repository }}
+          TARGET_REF: ${{ inputs.target_ref }}
+          SCAN_STRATEGY: ${{ inputs.scan_strategy || 'auto' }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+          ACTOR_NAME: ${{ github.actor }}
+          GCP_REGION: ${{ vars.GCP_REGION || 'us-west1' }}
+        run: |
+          SCAN_RUN_ID="${RUN_ID}-${RUN_ATTEMPT}"
+          PLAN_URI="gs://codemender-artifacts-cm-gh-506516/${REPO_NAME}/scans/${SCAN_RUN_ID}/scan-plan.json"
+          SUMMARY_URI="gs://codemender-artifacts-cm-gh-506516/${REPO_NAME}/scans/${SCAN_RUN_ID}/scan-plan.md"
+
+          for attempt in 1 2 3 4; do
+            if gcloud run jobs execute codemender-worker \
+              --region="${GCP_REGION}" \
+              --wait \
+              --update-env-vars="REPO=${REPO_NAME},REF=${TARGET_REF},COMMAND=bash /entrypoint.sh,CM_ACTION=plan-scan,SCAN_STRATEGY=${SCAN_STRATEGY},SCAN_MAX_PARALLEL=8,SCAN_TOP_K_SHARDS=8,SCAN_RUN_ID=${SCAN_RUN_ID},TRIGGER=manual-plan,ACTOR=${ACTOR_NAME},ARTIFACTS_BUCKET=codemender-artifacts-cm-gh-506516"; then
+              break
+            fi
+            if [ "${attempt}" -lt 4 ]; then
+              echo "Attempt ${attempt} failed; retrying in 15s..."
+              sleep 15
+            else
+              exit 1
+            fi
+          done
+
+          gcloud storage cp "${PLAN_URI}" /tmp/cm-scan-plan.json
+          gcloud storage cp "${SUMMARY_URI}" /tmp/cm-scan-plan.md 2>/dev/null || true
+          if [ -f /tmp/cm-scan-plan.md ]; then
+            cat /tmp/cm-scan-plan.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+          python3 - << 'PYEOF'
+          import json, os
+          plan = json.load(open("/tmp/cm-scan-plan.json", "r", encoding="utf-8"))
+          shards = plan.get("shards") or []
+          shard_ids = [s["shard_id"] for s in shards]
+          single_root = (
+              len(shards) == 1
+              and shards[0].get("target_paths") == ["."]
+          )
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"scan_shards={json.dumps(shard_ids)}\n")
+              out.write(f"single_root={'true' if single_root else 'false'}\n")
+          PYEOF
+          echo "scan_plan_uri=${PLAN_URI}" >> "$GITHUB_OUTPUT"
+          echo "scan_run_id=${SCAN_RUN_ID}" >> "$GITHUB_OUTPUT"
+
+      - name: Resolve Target Directories (Standard Mode)
+        id: determine_targets
+        if: steps.resolve_mode.outputs.mode == 'standard'
+        env:
+          TARGET_PATH: ${{ inputs.target_path }}
+          CMD: ${{ inputs.command }}
+        run: |
+          python3 -c '
+          import os, json
+
+          target_path = os.environ.get("TARGET_PATH", ".").strip()
+          cmd = os.environ.get("CMD", "find").strip()
+
+          if cmd in ["verify", "fix", "hunt"] or target_path in [".", "root", ""]:
+              targets = ["."]
+          elif "," in target_path:
+              targets = [p.strip() for p in target_path.split(",") if p.strip()]
+          else:
+              targets = [target_path]
+
+          print(f"Discovered targets: {targets}")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+              f.write(f"targets={json.dumps(targets)}\n")
+          '
+
+      - name: Finalize Execution Mode & Matrix Outputs
+        id: finalize_mode
+        env:
+          INITIAL_MODE: ${{ steps.resolve_mode.outputs.mode }}
+          SINGLE_ROOT: ${{ steps.plan_sharded_scan.outputs.single_root }}
+          STD_TARGETS: ${{ steps.determine_targets.outputs.targets }}
+        run: |
+          if [ "${INITIAL_MODE}" = "sharded-find" ] && [ "${SINGLE_ROOT}" = "true" ]; then
+            echo "Small repository detected (1 root shard); routing directly to single-worker standard scan."
+            echo "mode=standard" >> "$GITHUB_OUTPUT"
+            echo 'targets=["."]' >> "$GITHUB_OUTPUT"
+          else
+            echo "mode=${INITIAL_MODE}" >> "$GITHUB_OUTPUT"
+            echo "targets=${STD_TARGETS:-[]}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Checkout Repository Tree for Component Discovery (Batch Mode)
+        if: steps.resolve_mode.outputs.mode == 'batch'
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ inputs.target_ref }}
+          fetch-depth: 1
+          filter: blob:none
+          persist-credentials: false
+
+      - name: Build Deterministic Grouped PR Plan (Batch Mode)
+        id: build_batch_plan
+        if: steps.resolve_mode.outputs.mode == 'batch'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO_NAME: ${{ github.repository }}
+          TARGET_REF: ${{ inputs.target_ref }}
+          TARGET_PATH: ${{ inputs.target_path }}
+          VULN_ID: ${{ inputs.vuln_id }}
+          BATCH_SEVERITIES: ${{ inputs.batch_severities }}
+          BATCH_GROUPING: ${{ inputs.batch_grouping }}
+          BATCH_DRY_RUN: ${{ inputs.batch_dry_run }}
+        run: |
+          PLANNER_SCRIPT="./worker/plan_batch_fix.py"
+          if [ ! -f "${PLANNER_SCRIPT}" ]; then
+            echo "Error: ${PLANNER_SCRIPT} not found in repository. Sync worker/ scripts from cloud-gtm/cm-gh-auto."
+            exit 1
+          fi
+          python3 "${PLANNER_SCRIPT}" \
+            --repo "${REPO_NAME}" \
+            --ref "${TARGET_REF}" \
+            --workspace "." \
+            --severities "${BATCH_SEVERITIES}" \
+            --grouping "${BATCH_GROUPING}" \
+            --target-path "${TARGET_PATH}" \
+            --vuln-id "${VULN_ID}" \
+            --dry-run "${BATCH_DRY_RUN}" \
+            --out-plan "/tmp/cm-batch-plan.json" \
+            --out-summary "/tmp/cm-batch-plan.md"
+          cat "/tmp/cm-batch-plan.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Authenticate to Google Cloud (Batch Mode)
+        if: steps.resolve_mode.outputs.mode == 'batch' && steps.build_batch_plan.outputs.has_groups == 'true'
+        uses: google-github-actions/auth@71f986410dfbc7added4569d411d040a91dc6935 # v2.1.8
+        with:
+          workload_identity_provider: 'projects/675447268546/locations/global/workloadIdentityPools/codemender-pool/providers/github-provider'
+          service_account: 'codemender-ci-dispatcher@cm-gh-506516.iam.gserviceaccount.com'
+
+      - name: Upload Batch Plan to GCS
+        id: upload_batch_plan
+        if: steps.resolve_mode.outputs.mode == 'batch' && steps.build_batch_plan.outputs.has_groups == 'true'
+        env:
+          REPO_NAME: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          PLAN_URI="gs://codemender-artifacts-cm-gh-506516/${REPO_NAME}/batch/${RUN_ID}/plan-${RUN_ATTEMPT}.json"
+          gcloud storage cp /tmp/cm-batch-plan.json "${PLAN_URI}"
+          echo "plan_uri=${PLAN_URI}" >> "$GITHUB_OUTPUT"
+
+  manual-codemender-run:
+    name: CodeMender [${{ matrix.target_path }}]
+    needs: setup
+    if: needs.setup.outputs.mode == 'standard'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # Workload Identity Federation OIDC token
+      security-events: write
+      checks: write
+      pull-requests: write
+      issues: write
+    strategy:
+      fail-fast: false
+      matrix:
+        target_path: ${{ fromJson(needs.setup.outputs.targets) }}
+    steps:
+      - name: Slugify Target Path
+        id: slug
+        env:
+          TARGET: ${{ matrix.target_path }}
+        run: |
+          if [ "${TARGET}" = "." ]; then
+            SLUG="root"
+          else
+            SLUG=$(echo "${TARGET}" | tr '/.' '_-')
+          fi
+          echo "slug=${SLUG}" >> "$GITHUB_OUTPUT"
+
+      - name: Authenticate to Google Cloud (Workload Identity Federation)
+        uses: google-github-actions/auth@71f986410dfbc7added4569d411d040a91dc6935 # v2.1.8
+        with:
+          workload_identity_provider: 'projects/675447268546/locations/global/workloadIdentityPools/codemender-pool/providers/github-provider'
+          service_account: 'codemender-ci-dispatcher@cm-gh-506516.iam.gserviceaccount.com'
+
+      - name: Trigger Cloud Run Worker Job
+        id: run_worker
+        env:
+          REPO_NAME: ${{ github.repository }}
+          TARGET_REF: ${{ inputs.target_ref }}
+          TARGET_PATH: ${{ matrix.target_path }}
+          CMD: ${{ inputs.command }}
+          MODEL_INPUT: ${{ inputs.model }}
+          VULN_ID: ${{ inputs.vuln_id }}
+          AUTO_PR: ${{ inputs.auto_create_pr }}
+          SKIP_EXPLOIT: ${{ inputs.skip_exploit_verification }}
+          ACTOR_NAME: ${{ github.actor }}
+          GCP_REGION: ${{ vars.GCP_REGION || 'us-west1' }}
+        run: |
+          EFFECTIVE_AUTO_PR="${AUTO_PR}"
+          SELECTED_MODEL=$(echo "${MODEL_INPUT}" | xargs)
+          USE_AUTO="false"
+          EFFECTIVE_MODEL=""
+          case "${SELECTED_MODEL}" in
+            ""|"default (auto)"|"default"|"auto")
+              USE_AUTO="true"
+              EFFECTIVE_MODEL=""
+              ;;
+            *)
+              if ! echo "${SELECTED_MODEL}" | grep -qE '^[a-zA-Z0-9][a-zA-Z0-9._-]{0,80}$'; then
+                echo "Invalid model identifier: ${SELECTED_MODEL}"
+                exit 1
+              fi
+              if echo "${SELECTED_MODEL}" | grep -qi 'cyber'; then
+                echo "Allowlist-only cyber models (${SELECTED_MODEL}) are disabled on this project."
+                exit 1
+              fi
+              EFFECTIVE_MODEL="${SELECTED_MODEL}"
+              ;;
+          esac
+
+          echo "Triggering Cloud Run execution for ${REPO_NAME} (${TARGET_REF}, path: ${TARGET_PATH}, model: ${EFFECTIVE_MODEL:-default (cm auto)})..."
+          for attempt in 1 2 3 4; do
+            if gcloud run jobs execute codemender-worker \
+              --region="${GCP_REGION}" \
+              --wait \
+              --update-env-vars="REPO=${REPO_NAME},REF=${TARGET_REF},COMMAND=bash /entrypoint.sh,CM_ACTION=${CMD},SCAN_MODE=deep,USE_CM_AUTO_MODEL=${USE_AUTO},CM_EXPLICIT_MODEL=${EFFECTIVE_MODEL},SCAN_MODEL=${EFFECTIVE_MODEL},REMEDIATION_MODEL=${EFFECTIVE_MODEL},TARGET_PATH=${TARGET_PATH},VULN_ID=${VULN_ID},SKIP_EXPLOIT_VERIFICATION=${SKIP_EXPLOIT},AUTO_PR=${EFFECTIVE_AUTO_PR},TRIGGER=manual,ACTOR=${ACTOR_NAME},ARTIFACTS_BUCKET=codemender-artifacts-cm-gh-506516"; then
+              break
+            fi
+            if [ "${attempt}" -lt 4 ]; then
+              echo "Attempt ${attempt} failed (WIF IAM may still be propagating); retrying in 20s..."
+              sleep 20
+            else
+              exit 1
+            fi
+          done
+
+      - name: Generate Live Monitoring & Summary Links
+        if: always()
+        env:
+          CMD: ${{ inputs.command }}
+          MODEL_INPUT: ${{ inputs.model }}
+          TARGET_REF: ${{ inputs.target_ref }}
+          TARGET_PATH: ${{ matrix.target_path }}
+          VULN_ID: ${{ inputs.vuln_id || 'N/A' }}
+          ACTOR_NAME: ${{ github.actor }}
+        run: |
+          CONSOLE_LOGS="https://console.cloud.google.com/run/jobs/details/us-west1/codemender-worker/executions?project=cm-gh-506516"
+          DISPLAY_MODEL="${MODEL_INPUT:-gemini-4-hydrogen}"
+          if [ "${DISPLAY_MODEL}" = "default (auto)" ] || [ "${DISPLAY_MODEL}" = "auto" ] || [ "${DISPLAY_MODEL}" = "default" ]; then
+            DISPLAY_MODEL="default (cm auto)"
+          fi
+          if [ "${CMD}" = "verify" ] || [ "${CMD}" = "fix" ]; then
+            MODEL_SUMMARY="${DISPLAY_MODEL}"
+          elif [ "${CMD}" = "find" ]; then
+            MODEL_SUMMARY="${DISPLAY_MODEL} (--deep)"
+          else
+            MODEL_SUMMARY="${DISPLAY_MODEL}"
+          fi
+
+          echo "## CodeMender Manual Run Dashboard" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Parameter | Value |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| :--- | :--- |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| **Command** | \`${CMD}\` |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| **Model** | \`${MODEL_SUMMARY}\` |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| **Target Ref** | \`${TARGET_REF}\` |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| **Target Path** | \`${TARGET_PATH}\` |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| **Vuln ID** | \`${VULN_ID}\` |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| **Triggered By** | @${ACTOR_NAME} |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| **Cloud Run Console** | [View Real-Time Logs & Traces](${CONSOLE_LOGS}) |" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Download & Publish Artifacts
+        if: always()
+        env:
+          REPO_NAME: ${{ github.repository }}
+          CMD: ${{ inputs.command }}
+          VULN_ID: ${{ inputs.vuln_id }}
+          TARGET_REF: ${{ inputs.target_ref }}
+          TARGET_PATH: ${{ matrix.target_path }}
+        run: |
+          mkdir -p ./cm-artifacts
+          GCS_SOURCE="gs://codemender-artifacts-cm-gh-506516/${REPO_NAME}/${TARGET_REF}"
+          if [ "${CMD}" = "fix" ] && [ -n "${VULN_ID}" ]; then
+            GCS_SOURCE="${GCS_SOURCE}/fix/${VULN_ID}"
+          elif [ "${TARGET_PATH}" != "." ]; then
+            SLUG=$(echo "${TARGET_PATH}" | tr '/' '_')
+            GCS_SOURCE="${GCS_SOURCE}/${SLUG}"
+          fi
+          gcloud storage cp -r "${GCS_SOURCE}/*" ./cm-artifacts/ || true
+          if [ -f ./cm-artifacts/APPLY_PATCH.md ]; then
+            echo "" >> "$GITHUB_STEP_SUMMARY"
+            cat ./cm-artifacts/APPLY_PATCH.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+          if [ -f ./cm-artifacts/summary.md ]; then
+            cat ./cm-artifacts/summary.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+          if [ -f ./cm-artifacts/cm-find.log ]; then
+            echo "<details><summary>Raw CodeMender CLI Output [${TARGET_PATH}]</summary>" >> "$GITHUB_STEP_SUMMARY"
+            echo "" >> "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+            cat ./cm-artifacts/cm-find.log >> "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+            echo "</details>" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload Artifacts to GitHub
+        uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
+        if: always()
+        with:
+          name: codemender-manual-${{ github.run_id }}-${{ steps.slug.outputs.slug }}
+          path: ./cm-artifacts/
+          retention-days: 30
+
+  sharded-scan-run:
+    name: Scan Shard [${{ matrix.shard_id }}]
+    needs: setup
+    if: needs.setup.outputs.mode == 'sharded-find'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        shard_id: ${{ fromJson(needs.setup.outputs.scan_shards) }}
+    steps:
+      - name: Authenticate to Google Cloud (Workload Identity Federation)
+        uses: google-github-actions/auth@71f986410dfbc7added4569d411d040a91dc6935 # v2.1.8
+        with:
+          workload_identity_provider: 'projects/675447268546/locations/global/workloadIdentityPools/codemender-pool/providers/github-provider'
+          service_account: 'codemender-ci-dispatcher@cm-gh-506516.iam.gserviceaccount.com'
+
+      - name: Execute Cloud Run Scan Shard (Stage 2)
+        env:
+          REPO_NAME: ${{ github.repository }}
+          TARGET_REF: ${{ inputs.target_ref }}
+          MODEL_INPUT: ${{ inputs.model }}
+          SHARD_ID: ${{ matrix.shard_id }}
+          SCAN_PLAN_URI: ${{ needs.setup.outputs.scan_plan_uri }}
+          SCAN_RUN_ID: ${{ needs.setup.outputs.scan_run_id }}
+          ACTOR_NAME: ${{ github.actor }}
+          GCP_REGION: ${{ vars.GCP_REGION || 'us-west1' }}
+        run: |
+          SELECTED_MODEL=$(echo "${MODEL_INPUT}" | xargs)
+          USE_AUTO="false"
+          EFFECTIVE_MODEL=""
+          case "${SELECTED_MODEL}" in
+            ""|"default (auto)"|"default"|"auto")
+              USE_AUTO="true"
+              EFFECTIVE_MODEL=""
+              ;;
+            *)
+              if ! echo "${SELECTED_MODEL}" | grep -qE '^[a-zA-Z0-9][a-zA-Z0-9._-]{0,80}$'; then
+                echo "Invalid model identifier: ${SELECTED_MODEL}"
+                exit 1
+              fi
+              if echo "${SELECTED_MODEL}" | grep -qi 'cyber'; then
+                echo "Allowlist-only cyber models (${SELECTED_MODEL}) are disabled on this project."
+                exit 1
+              fi
+              EFFECTIVE_MODEL="${SELECTED_MODEL}"
+              ;;
+          esac
+
+          echo "Dispatching Cloud Run shard '${SHARD_ID}' for ${REPO_NAME}@${TARGET_REF}..."
+          for attempt in 1 2 3 4; do
+            if gcloud run jobs execute codemender-worker \
+              --region="${GCP_REGION}" \
+              --wait \
+              --update-env-vars="REPO=${REPO_NAME},REF=${TARGET_REF},COMMAND=bash /entrypoint.sh,CM_ACTION=find,SCAN_MODE=deep,SCAN_PLAN_URI=${SCAN_PLAN_URI},SCAN_SHARD_ID=${SHARD_ID},SCAN_RUN_ID=${SCAN_RUN_ID},USE_CM_AUTO_MODEL=${USE_AUTO},CM_EXPLICIT_MODEL=${EFFECTIVE_MODEL},SCAN_MODEL=${EFFECTIVE_MODEL},REMEDIATION_MODEL=${EFFECTIVE_MODEL},CREATE_ISSUES=false,AUTO_PR=false,TRIGGER=manual-shard,ACTOR=${ACTOR_NAME},ARTIFACTS_BUCKET=codemender-artifacts-cm-gh-506516"; then
+              break
+            fi
+            if [ "${attempt}" -lt 4 ]; then
+              echo "Attempt ${attempt} failed; retrying in 20s..."
+              sleep 20
+            else
+              exit 1
+            fi
+          done
+
+      - name: Download Shard Logs & Metadata
+        if: always()
+        env:
+          REPO_NAME: ${{ github.repository }}
+          SCAN_RUN_ID: ${{ needs.setup.outputs.scan_run_id }}
+          SHARD_ID: ${{ matrix.shard_id }}
+        run: |
+          mkdir -p ./cm-shard-artifacts
+          gcloud storage cp -r "gs://codemender-artifacts-cm-gh-506516/${REPO_NAME}/scans/${SCAN_RUN_ID}/shards/${SHARD_ID}/*" ./cm-shard-artifacts/ || true
+          if [ -f ./cm-shard-artifacts/shard-meta.json ]; then
+            echo "### Shard \`${SHARD_ID}\` Telemetry" >> "$GITHUB_STEP_SUMMARY"
+            echo '```json' >> "$GITHUB_STEP_SUMMARY"
+            cat ./cm-shard-artifacts/shard-meta.json >> "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload Shard Artifacts to GitHub
+        uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
+        if: always()
+        with:
+          name: codemender-shard-${{ github.run_id }}-${{ matrix.shard_id }}
+          path: ./cm-shard-artifacts/
+          retention-days: 14
+
+  consolidate-scan:
+    name: Consolidate Shards & Publish Findings
+    needs: [setup, sharded-scan-run]
+    if: always() && needs.setup.result == 'success' && needs.setup.outputs.mode == 'sharded-find'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      security-events: write
+      issues: write
+    steps:
+      - name: Authenticate to Google Cloud (Workload Identity Federation)
+        uses: google-github-actions/auth@71f986410dfbc7added4569d411d040a91dc6935 # v2.1.8
+        with:
+          workload_identity_provider: 'projects/675447268546/locations/global/workloadIdentityPools/codemender-pool/providers/github-provider'
+          service_account: 'codemender-ci-dispatcher@cm-gh-506516.iam.gserviceaccount.com'
+
+      - name: Execute Cloud Run Scan Consolidator (Stage 3)
+        env:
+          REPO_NAME: ${{ github.repository }}
+          TARGET_REF: ${{ inputs.target_ref }}
+          MODEL_INPUT: ${{ inputs.model }}
+          SCAN_RUN_ID: ${{ needs.setup.outputs.scan_run_id }}
+          ACTOR_NAME: ${{ github.actor }}
+          GCP_REGION: ${{ vars.GCP_REGION || 'us-west1' }}
+        run: |
+          SELECTED_MODEL=$(echo "${MODEL_INPUT}" | xargs)
+          USE_AUTO="false"
+          EFFECTIVE_MODEL=""
+          case "${SELECTED_MODEL}" in
+            ""|"default (auto)"|"default"|"auto")
+              USE_AUTO="true"
+              EFFECTIVE_MODEL=""
+              ;;
+            *)
+              if ! echo "${SELECTED_MODEL}" | grep -qE '^[a-zA-Z0-9][a-zA-Z0-9._-]{0,80}$'; then
+                echo "Invalid model identifier: ${SELECTED_MODEL}"
+                exit 1
+              fi
+              if echo "${SELECTED_MODEL}" | grep -qi 'cyber'; then
+                echo "Allowlist-only cyber models (${SELECTED_MODEL}) are disabled on this project."
+                exit 1
+              fi
+              EFFECTIVE_MODEL="${SELECTED_MODEL}"
+              ;;
+          esac
+          gcloud run jobs execute codemender-worker \
+            --region="${GCP_REGION}" \
+            --wait \
+            --update-env-vars="REPO=${REPO_NAME},REF=${TARGET_REF},COMMAND=bash /entrypoint.sh,CM_ACTION=consolidate-scan,SCAN_RUN_ID=${SCAN_RUN_ID},USE_CM_AUTO_MODEL=${USE_AUTO},CM_EXPLICIT_MODEL=${EFFECTIVE_MODEL},SCAN_MODEL=${EFFECTIVE_MODEL},CREATE_ISSUES=true,TRIGGER=manual-consolidate,ACTOR=${ACTOR_NAME},ARTIFACTS_BUCKET=codemender-artifacts-cm-gh-506516"
+
+      - name: Download Consolidated Reports & Publish Summary
+        if: always()
+        env:
+          REPO_NAME: ${{ github.repository }}
+          SCAN_RUN_ID: ${{ needs.setup.outputs.scan_run_id }}
+        run: |
+          mkdir -p ./cm-consolidated-artifacts
+          gcloud storage cp -r "gs://codemender-artifacts-cm-gh-506516/${REPO_NAME}/scans/${SCAN_RUN_ID}/consolidated/*" ./cm-consolidated-artifacts/ || true
+          if [ -f ./cm-consolidated-artifacts/summary.md ]; then
+            cat ./cm-consolidated-artifacts/summary.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload Consolidated SARIF to GitHub Code Scanning
+        uses: github/codeql-action/upload-sarif@6bb031afdd8eb862ea3fc1848194185e076637e5 # v3.28.11
+        if: always() && hashFiles('./cm-consolidated-artifacts/codemender.sarif') != ''
+        continue-on-error: true
+        with:
+          sarif_file: ./cm-consolidated-artifacts/codemender.sarif
+          category: codemender-agent
+
+      - name: Upload Consolidated Scan Bundle
+        uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
+        if: always()
+        with:
+          name: codemender-consolidated-${{ github.run_id }}
+          path: ./cm-consolidated-artifacts/
+          retention-days: 30
+
+  batch-fix-run:
+    name: Batch Fix [${{ matrix.group }}]
+    needs: setup
+    if: needs.setup.outputs.mode == 'batch' && needs.setup.outputs.has_groups == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      pull-requests: write
+      issues: write
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        group: ${{ fromJson(needs.setup.outputs.batch_groups) }}
+    steps:
+      - name: Authenticate to Google Cloud (Workload Identity Federation)
+        uses: google-github-actions/auth@71f986410dfbc7added4569d411d040a91dc6935 # v2.1.8
+        with:
+          workload_identity_provider: 'projects/675447268546/locations/global/workloadIdentityPools/codemender-pool/providers/github-provider'
+          service_account: 'codemender-ci-dispatcher@cm-gh-506516.iam.gserviceaccount.com'
+
+      - name: Dispatch Cloud Run Batch Fix Worker
+        env:
+          REPO_NAME: ${{ github.repository }}
+          TARGET_REF: ${{ inputs.target_ref }}
+          MODEL_INPUT: ${{ inputs.model }}
+          AUTO_PR: ${{ inputs.auto_create_pr }}
+          SKIP_EXPLOIT: ${{ inputs.skip_exploit_verification }}
+          PLAN_URI: ${{ needs.setup.outputs.plan_uri }}
+          GROUP_ID: ${{ matrix.group }}
+          RUN_ID: ${{ github.run_id }}
+          ACTOR_NAME: ${{ github.actor }}
+          GCP_REGION: ${{ vars.GCP_REGION || 'us-west1' }}
+        run: |
+          SELECTED_MODEL=$(echo "${MODEL_INPUT}" | xargs)
+          USE_AUTO="false"
+          EFFECTIVE_MODEL=""
+          case "${SELECTED_MODEL}" in
+            ""|"default (auto)"|"default"|"auto")
+              USE_AUTO="true"
+              EFFECTIVE_MODEL=""
+              ;;
+            *)
+              if ! echo "${SELECTED_MODEL}" | grep -qE '^[a-zA-Z0-9][a-zA-Z0-9._-]{0,80}$'; then
+                echo "Invalid model identifier: ${SELECTED_MODEL}"
+                exit 1
+              fi
+              if echo "${SELECTED_MODEL}" | grep -qi 'cyber'; then
+                echo "Allowlist-only cyber models (${SELECTED_MODEL}) are disabled on this project."
+                exit 1
+              fi
+              EFFECTIVE_MODEL="${SELECTED_MODEL}"
+              ;;
+          esac
+
+          VERIFY_MODE="auto"
+          if [ "${SKIP_EXPLOIT}" = "true" ]; then
+            VERIFY_MODE="off"
+          fi
+
+          echo "Dispatching Cloud Run batch-fix worker for group '${GROUP_ID}' (${REPO_NAME}@${TARGET_REF})..."
+          for attempt in 1 2 3 4; do
+            if gcloud run jobs execute codemender-worker \
+              --region="${GCP_REGION}" \
+              --wait \
+              --update-env-vars="REPO=${REPO_NAME},REF=${TARGET_REF},BASE_REF=${TARGET_REF},COMMAND=bash /entrypoint.sh,CM_ACTION=batch-fix,BATCH_PLAN_URI=${PLAN_URI},BATCH_GROUP_ID=${GROUP_ID},BATCH_RUN_ID=${RUN_ID},FAILURE_POLICY=quarantine,VERIFY_FIX_MODE=${VERIFY_MODE},USE_CM_AUTO_MODEL=${USE_AUTO},CM_EXPLICIT_MODEL=${EFFECTIVE_MODEL},SCAN_MODEL=${EFFECTIVE_MODEL},REMEDIATION_MODEL=${EFFECTIVE_MODEL},AUTO_PR=${AUTO_PR},TRIGGER=manual-batch,ACTOR=${ACTOR_NAME},ARTIFACTS_BUCKET=codemender-artifacts-cm-gh-506516"; then
+              break
+            fi
+            if [ "${attempt}" -lt 4 ]; then
+              echo "Attempt ${attempt} failed (WIF IAM may still be propagating); retrying in 20s..."
+              sleep 20
+            else
+              exit 1
+            fi
+          done
+
+      - name: Download & Publish Group Artifacts
+        if: always()
+        env:
+          REPO_NAME: ${{ github.repository }}
+          TARGET_REF: ${{ inputs.target_ref }}
+          GROUP_ID: ${{ matrix.group }}
+        run: |
+          mkdir -p ./cm-batch-artifacts
+          gcloud storage cp -r "gs://codemender-artifacts-cm-gh-506516/${REPO_NAME}/${TARGET_REF}/fix/batch-${GROUP_ID}/*" ./cm-batch-artifacts/ || true
+          if [ -f ./cm-batch-artifacts/APPLY_PATCH.md ]; then
+            cat ./cm-batch-artifacts/APPLY_PATCH.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload Group Patch Bundle to GitHub Actions
+        uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
+        if: always()
+        with:
+          name: codemender-batch-${{ github.run_id }}-${{ matrix.group }}
+          path: ./cm-batch-artifacts/
+          retention-days: 30
+
+  batch-summary:
+    name: Batch Remediation Rollup
+    needs: [setup, batch-fix-run]
+    if: always() && needs.setup.result == 'success' && needs.setup.outputs.mode == 'batch' && needs.setup.outputs.has_groups == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Authenticate to Google Cloud (Workload Identity Federation)
+        uses: google-github-actions/auth@71f986410dfbc7added4569d411d040a91dc6935 # v2.1.8
+        with:
+          workload_identity_provider: 'projects/675447268546/locations/global/workloadIdentityPools/codemender-pool/providers/github-provider'
+          service_account: 'codemender-ci-dispatcher@cm-gh-506516.iam.gserviceaccount.com'
+
+      - name: Render Consolidated Batch PR & Patch Rollup
+        env:
+          REPO_NAME: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          mkdir -p /tmp/batch-results
+          gcloud storage cp "gs://codemender-artifacts-cm-gh-506516/${REPO_NAME}/batch/${RUN_ID}/results/*.json" /tmp/batch-results/ || true
+          python3 - << 'PYEOF' >> "$GITHUB_STEP_SUMMARY"
+          import glob, json, os
+
+          repo = os.environ.get("REPO_NAME", "")
+          files = sorted(glob.glob("/tmp/batch-results/*.json"))
+          print("## CodeMender Batch Remediation Rollup\n")
+          if not files:
+              print("No group result files were uploaded to GCS.")
+          else:
+              print("| Group | PR | Verdict | Remediated | Skipped | Upstream Patch Series |")
+              print("| :--- | :--- | :--- | ---: | ---: | :--- |")
+              for fp in files:
+                  try:
+                      d = json.load(open(fp, "r", encoding="utf-8"))
+                  except Exception:
+                      continue
+                  gid = d.get("group_id", "")
+                  pr_url = d.get("pr_url", "")
+                  pr_num = d.get("pr_number")
+                  pr_cell = f"[#{pr_num}]({pr_url})" if pr_url and pr_num else (pr_url or "None")
+                  verdict = str(d.get("overall_verdict", "unknown")).upper()
+                  inc = d.get("included_count", 0)
+                  exc = d.get("excluded_count", 0)
+                  pe = d.get("patch_exports") or {}
+                  mbox = pe.get("mbox_patch", "")
+                  diff_f = pe.get("squashed_diff", "")
+                  subdir = f"fix/batch-{gid}"
+                  links = []
+                  if mbox:
+                      links.append(f"[.patch](https://github.com/{repo}/raw/codemender/artifacts/{subdir}/{mbox})")
+                  if diff_f:
+                      links.append(f"[.diff](https://github.com/{repo}/raw/codemender/artifacts/{subdir}/{diff_f})")
+                  if mbox or diff_f:
+                      links.append(f"[APPLY_PATCH.md](https://github.com/{repo}/blob/codemender/artifacts/{subdir}/APPLY_PATCH.md)")
+                  patch_cell = " &bull; ".join(links) if links else "—"
+                  print(f"| `{gid}` | {pr_cell} | **{verdict}** | {inc} | {exc} | {patch_cell} |")
+          PYEOF
